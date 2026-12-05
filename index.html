@@ -90,11 +90,11 @@
                 </div>
 
                 <div>
-                    <label for="inputCode" class="block text-sm font-bold text-slate-700 mb-1.5">Kode Akses Ujian (5 Angka)</label>
-                    <input type="text" id="inputCode" required maxlength="5" inputmode="numeric" placeholder="05001 - 05008"
+                    <label for="inputCode" class="block text-sm font-bold text-slate-700 mb-1.5">Kode Akses Ujian</label>
+                    <input type="text" id="inputCode" required maxlength="5" inputmode="numeric" placeholder="5001 - 5008"
                         class="w-full px-4 py-3.5 text-xl tracking-widest font-extrabold text-center uppercase rounded-2xl border-2 border-sky-300 bg-sky-50/40 focus:bg-white focus:border-sky-500 outline-none">
                     <p class="text-xs text-slate-500 mt-1.5">
-                        - Jika terputus/keluar, masukkan kembali <strong>Kode Akses</strong> yang sama untuk melanjutkan soal terakhirmu.
+                        • Jika terputus/keluar, masukkan kembali <strong>Kode Akses</strong> yang sama untuk melanjutkan soal terakhirmu.
                     </p>
                 </div>
 
@@ -327,7 +327,7 @@
         <!-- Tab Navigasi Guru -->
         <div class="flex flex-wrap gap-2 mb-5">
             <button type="button" data-tab="studentsTab" class="teacher-tab-btn px-4 py-2.5 rounded-2xl font-extrabold text-sm bg-sky-600 text-white">
-                📊 Hasil 8 Siswa (05001–05008)
+                📊 Hasil 8 Siswa (5001–5008)
             </button>
             <button type="button" data-tab="trialTab" class="teacher-tab-btn px-4 py-2.5 rounded-2xl font-extrabold text-sm bg-white text-slate-700 hover:bg-slate-100 border border-slate-200">
                 🧪 Mode Uji Coba Guru
@@ -424,7 +424,7 @@
         <div class="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
             <div class="p-4 sm:p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
                 <div>
-                    <span id="gradeModalCodeBadge" class="px-2 py-0.5 rounded bg-sky-100 text-sky-800 text-xs font-extrabold">KODE: 05001</span>
+                    <span id="gradeModalCodeBadge" class="px-2 py-0.5 rounded bg-sky-100 text-sky-800 text-xs font-extrabold">KODE: 5001</span>
                     <h3 id="gradeModalTitle" class="text-lg font-extrabold text-slate-900 mt-1">Detail Jawaban & Koreksi Nilai</h3>
                     <p id="gradeModalSubtitle" class="text-xs text-slate-600">-</p>
                 </div>
@@ -459,13 +459,20 @@
         // =========================================================================
         // 1. KONFIGURASI GOOGLE APPS SCRIPT & PENGATURAN UJIAN
         // =========================================================================
-        // Ganti URL di bawah ini dengan Web App URL (/exec) hasil deploy Google Apps Script kamu
         const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxpUntEWmDsW8sFFoV6iSkirCG_ZVmp535j7NxxKVp2Z5JyMwBUF58-am97_4GvZymZDg/exec';
 
-        const VALID_ACCESS_CODES = ['05001', '05002', '05003', '05004', '05005', '05006', '05007', '05008'];
+        // Format 4 digit mengikuti penyimpanan angka Google Sheets (tetap mendukung input 05001-05008)
+        const VALID_ACCESS_CODES = ['5001', '5002', '5003', '5004', '5005', '5006', '5007', '5008'];
         const DEFAULT_TEACHER_PIN = '123456';
         const TEACHER_PIN_STORAGE_KEY = 'asas_pancasila_v_teacher_pin';
         const LOCAL_BACKUP_PREFIX = 'asas_pancasila_v_backup_';
+
+        function normalizeCode(code) {
+            const clean = String(code || '').trim();
+            if (!clean) return '';
+            if (clean.toUpperCase() === 'TRIAL') return 'TRIAL';
+            return clean.replace(/^0+/, '') || '0';
+        }
 
         function isAppsScriptConfigured() {
             return Boolean(APPS_SCRIPT_URL && APPS_SCRIPT_URL.startsWith('http'));
@@ -496,7 +503,6 @@
             if (!isAppsScriptConfigured()) {
                 throw new Error('APPS_SCRIPT_URL belum dikonfigurasi');
             }
-            // Menggunakan text/plain + mode no-cors agar lancar dikirim dari GitHub Pages / Netlify / file lokal
             await fetch(APPS_SCRIPT_URL, {
                 method: 'POST',
                 mode: 'no-cors',
@@ -597,14 +603,18 @@
         };
 
         function saveLocalBackup(code, payload) {
+            const norm = normalizeCode(code);
+            if (!norm) return;
             try {
-                localStorage.setItem(LOCAL_BACKUP_PREFIX + code, JSON.stringify({ ...payload, _localSavedAt: Date.now() }));
+                localStorage.setItem(LOCAL_BACKUP_PREFIX + norm, JSON.stringify({ ...payload, accessCode: norm, _localSavedAt: Date.now() }));
             } catch (e) {}
         }
 
         function getLocalBackup(code) {
+            const norm = normalizeCode(code);
+            if (!norm) return null;
             try {
-                const raw = localStorage.getItem(LOCAL_BACKUP_PREFIX + code);
+                const raw = localStorage.getItem(LOCAL_BACKUP_PREFIX + norm) || localStorage.getItem(LOCAL_BACKUP_PREFIX + '0' + norm);
                 return raw ? JSON.parse(raw) : null;
             } catch (e) {
                 return null;
@@ -660,7 +670,7 @@
 
         function triggerAutoSave(immediate = false) {
             if (appState.mode !== 'student_exam' && appState.mode !== 'teacher_trial') return;
-            const code = appState.mode === 'teacher_trial' ? 'TRIAL' : appState.sessionCode;
+            const code = appState.mode === 'teacher_trial' ? 'TRIAL' : normalizeCode(appState.sessionCode);
             if (!code) return;
 
             const { scores, totalScore } = computeAllScores(appState.answers, appState.manualOverrides);
@@ -683,7 +693,7 @@
         async function syncSessionToSheets(markAsCompleted = false) {
             if (appState.mode !== 'student_exam' && appState.mode !== 'teacher_trial') return;
             const isTrial = appState.mode === 'teacher_trial';
-            const code = isTrial ? 'TRIAL' : appState.sessionCode;
+            const code = isTrial ? 'TRIAL' : normalizeCode(appState.sessionCode);
             if (!code) return;
 
             const { scores, totalScore } = computeAllScores(appState.answers, appState.manualOverrides);
@@ -913,12 +923,13 @@
             const name = document.getElementById('inputName').value.trim();
             const className = document.getElementById('inputClass').value.trim();
             const absen = parseInt(document.getElementById('inputAbsen').value, 10);
-            const code = document.getElementById('inputCode').value.trim();
+            const rawCode = document.getElementById('inputCode').value.trim();
+            const code = normalizeCode(rawCode);
             const errorBox = document.getElementById('loginErrorBox');
             errorBox.classList.add('hidden');
 
             if (!VALID_ACCESS_CODES.includes(code)) {
-                errorBox.textContent = 'Kode Akses tidak valid! Gunakan kode akses siswa (05001 sampai 05008).';
+                errorBox.textContent = 'Kode Akses tidak valid! Gunakan kode akses siswa (5001 sampai 5008).';
                 errorBox.classList.remove('hidden');
                 return;
             }
@@ -931,7 +942,7 @@
                 let existingData = null;
                 if (navigator.onLine && isAppsScriptConfigured()) {
                     try {
-                        const res = await fetchFromAppsScript({ action: 'student', code }, 2200);
+                        const res = await fetchFromAppsScript({ action: 'student', code }, 2500);
                         if (res && res.ok && res.data) {
                             existingData = res.data;
                         }
@@ -948,8 +959,8 @@
                 if (existingData && existingData.status === 'selesai') {
                     appState.mode = 'student_done';
                     appState.sessionCode = code;
-                    appState.studentData = existingData;
-                    renderCompletedScreen(existingData);
+                    appState.studentData = { ...existingData, accessCode: code };
+                    renderCompletedScreen(appState.studentData);
                     switchView('completedView');
                     return;
                 }
@@ -1205,7 +1216,7 @@
                 showToast('Uji coba guru selesai!', 'success');
                 openGradeModal('TRIAL', true);
             } else {
-                const doneData = { ...appState.studentData, status: 'selesai', answers: appState.answers, submittedAt: new Date().toISOString() };
+                const doneData = { ...appState.studentData, accessCode: appState.sessionCode, status: 'selesai', answers: appState.answers, submittedAt: new Date().toISOString() };
                 appState.mode = 'student_done';
                 renderCompletedScreen(doneData);
                 switchView('completedView');
@@ -1217,7 +1228,7 @@
 
         function renderCompletedScreen(data) {
             document.getElementById('doneStudentName').textContent = data.name || 'Siswa';
-            document.getElementById('doneStudentCode').textContent = data.accessCode || appState.sessionCode;
+            document.getElementById('doneStudentCode').textContent = normalizeCode(data.accessCode || appState.sessionCode);
             document.getElementById('doneStudentClassAbsen').textContent = `${data.className || 'V (Lima)'} / Absen ${data.absen || '-'}`;
             const ansCount = data.answers ? Object.values(data.answers).filter(v => v !== undefined && v !== null && String(v).trim() !== '').length : 0;
             document.getElementById('doneAnsweredSummary').textContent = `${ansCount} dari ${QUESTIONS.length} soal`;
@@ -1308,7 +1319,7 @@
             VALID_ACCESS_CODES.forEach((code) => {
                 const local = getLocalBackup(code);
                 if (local && !appState.allStudentsMap[code]) {
-                    appState.allStudentsMap[code] = local;
+                    appState.allStudentsMap[code] = { ...local, accessCode: code };
                 }
             });
             const localTrial = getLocalBackup('TRIAL');
@@ -1356,10 +1367,24 @@
             const syncLabel = document.getElementById('teacherSyncLabel');
             try {
                 if (syncLabel) syncLabel.textContent = '● Memperbarui dari Sheets...';
-                const res = await fetchFromAppsScript({ action: 'all' }, 6000);
+                const res = await fetchFromAppsScript({ action: 'all' }, 7000);
                 if (res && res.ok) {
-                    appState.allStudentsMap = res.students || {};
-                    appState.trialDocCache = res.trial || null;
+                    const rawStudents = res.students || {};
+                    const normalizedMap = {};
+                    Object.entries(rawStudents).forEach(([rawKey, val]) => {
+                        const normKey = normalizeCode(rawKey || val?.accessCode);
+                        if (normKey) {
+                            normalizedMap[normKey] = { ...val, accessCode: normKey };
+                        }
+                    });
+
+                    // Jangan timpa dengan kosong jika di memori sudah ada data sementara sheet belum mengembalikan baris
+                    if (Object.keys(normalizedMap).length > 0) {
+                        appState.allStudentsMap = normalizedMap;
+                    }
+                    if (res.trial) {
+                        appState.trialDocCache = res.trial;
+                    }
                     renderStudentsTable();
                     updateTrialTabSummary();
                     if (syncLabel) syncLabel.textContent = '● Terhubung Google Sheets';
@@ -1541,7 +1566,8 @@
         let activeModalTargetCode = null;
         let activeModalIsTrial = false;
 
-        async function openGradeModal(code, isTrial = false) {
+        async function openGradeModal(rawCode, isTrial = false) {
+            const code = isTrial ? 'TRIAL' : normalizeCode(rawCode);
             activeModalTargetCode = code;
             activeModalIsTrial = isTrial;
             let record = isTrial ? appState.trialDocCache : appState.allStudentsMap[code];
@@ -1660,6 +1686,7 @@
             if (!confirmed) return;
 
             localStorage.removeItem(LOCAL_BACKUP_PREFIX + activeModalTargetCode);
+            localStorage.removeItem(LOCAL_BACKUP_PREFIX + '0' + activeModalTargetCode);
             const resetPayload = {
                 name: isTrial ? 'Guru (Mode Uji Coba)' : '',
                 className: 'V (Lima)',
